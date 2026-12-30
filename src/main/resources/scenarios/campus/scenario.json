@@ -1,0 +1,33 @@
+{
+  "id": "campus",
+  "faqFiles": ["faqs.json", "cid-acad-faqs.json", "pe-acad-faqs.json", "adms-acad-faqs.json"],
+  "anonymizeFiles": ["scenarios/campus/anonymize.json"],
+  "offices": [
+    { "id": "彈性學制辦公室", "label": "彈性學制辦公室" },
+    { "id": "註冊組", "label": "教務處・註冊組" },
+    { "id": "課務組", "label": "教務處・課務組" },
+    { "id": "體育室", "label": "教務處・體育室" },
+    { "id": "綜合業務組", "label": "教務處・綜合業務組" }
+  ],
+  "queryRewrite": true,
+  "clarifyPrompt": "你要申請哪一項業務？",
+  "topics": [
+    { "label": "校學士", "office": "彈性學制辦公室", "terms": ["校學士", "雙學士", "彈性學制", "微學程", "學習規劃師"] },
+    { "label": "轉系", "office": "註冊組", "terms": ["轉系"] },
+    { "label": "輔系／雙主修", "office": "註冊組", "terms": ["輔系", "雙主修"] },
+    { "label": "休學", "office": "註冊組", "terms": ["休學", "復學"] },
+    { "label": "學生證補發", "office": "註冊組", "terms": ["學生證"] },
+    { "label": "成績單", "office": "註冊組", "terms": ["成績單", "在學證明"] },
+    { "label": "畢業離校", "office": "註冊組", "terms": ["離校"] },
+    { "label": "暑修", "office": "課務組", "terms": ["暑修"] },
+    { "label": "校際選課", "office": "課務組", "terms": ["校際選課"] },
+    { "label": "學位考試", "office": "課務組", "terms": ["學位考試", "口試"] },
+    { "label": "體育課加簽", "office": "體育室", "terms": ["體育課", "加簽"] },
+    { "label": "研究生獎助學金", "office": "綜合業務組", "terms": ["獎學金", "助學金", "書卷獎"] },
+    { "label": "轉學考", "office": "綜合業務組", "terms": ["轉學", "招生"] }
+  ],
+  "formWords": [
+    "每學期", "這學期", "本學期", "上學期", "下學期", "學期", "大一", "大二", "大三", "大四", "學生", "同學", "學校", "大學", "成大"
+  ],
+  "outOfScope": ["宿舍", "天氣", "停車", "圖書館", "社團", "餐廳", "校車", "無線網路", "高鐵", "火車", "股市", "股票"]
+}

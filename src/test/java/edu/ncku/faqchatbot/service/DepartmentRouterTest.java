@@ -1,9 +1,11 @@
 package edu.ncku.faqchatbot.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.ncku.faqchatbot.model.FaqEntry;
 import edu.ncku.faqchatbot.model.RouteResponse;
 import edu.ncku.faqchatbot.model.RouteResponse.Candidate;
 import edu.ncku.faqchatbot.model.RouteResponse.Decision;
+import edu.ncku.faqchatbot.scenario.Scenario;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -54,12 +56,51 @@ class DepartmentRouterTest {
         assertThat(sources(response)).containsExactly("彈性學制辦公室");
     }
 
+    @Test
+    void shouldAskForTheTopicWhenTheQuestionNamesNone() {
+        RouteResponse response = router().route("申請截止日期是什麼時候？");
+
+        assertThat(response.decision()).isEqualTo(Decision.CLARIFY);
+        assertThat(response.candidates()).isEmpty();
+        assertThat(response.prompt()).isEqualTo("你要申請哪一項業務？");
+        assertThat(response.topics()).isNotEmpty();
+    }
+
+    @Test
+    void shouldGoStraightToTheOfficeInChargeAfterATopicIsPicked() {
+        assertThat(router().route("什麼時候截止？").topics()).contains("轉系").allSatisfy(topic ->
+                assertThat(router().route(topic + "：什麼時候截止？").decision()).isEqualTo(Decision.AUTO));
+        assertThat(sources(router().route("轉系：什麼時候截止？"))).containsExactly("註冊組");
+    }
+
+    @Test
+    void shouldOfferTheOfficeInChargeWhenAnotherOfficeScoresHigher() {
+        // 書卷獎 belongs to 綜合業務組, but the best match here is the 彈性學制辦公室 record.
+        RouteResponse response = router().route("校內書卷獎評定方式會改變嗎？");
+
+        assertThat(response.decision()).isEqualTo(Decision.ASK);
+        assertThat(sources(response)).containsExactly("彈性學制辦公室", "綜合業務組");
+    }
+
+    @Test
+    void shouldRefuseOutOfScopeUnlessAKnownTopicIsMentioned() {
+        assertThat(router().route("學生證宿舍補發網路密碼是什麼？").decision()).isEqualTo(Decision.AUTO);
+        assertThat(router().route("宿舍遺失補發網路密碼是什麼？").decision()).isEqualTo(Decision.NONE);
+    }
+
     private static DepartmentRouter router() {
         FaqRepository repository = mock(FaqRepository.class);
         when(repository.findAll()).thenReturn(FAQS);
         when(repository.findBySource(anyString())).thenAnswer(call ->
                 FAQS.stream().filter(faq -> faq.source().equals(call.getArgument(0))).toList());
-        return new DepartmentRouter(repository, new BM25Service(), new FaqRelevanceGate());
+        return new DepartmentRouter(repository, new BM25Service(), new FaqRelevanceGate(),
+                campusRules());
+    }
+
+    static QuestionRules campusRules() {
+        ObjectMapper objectMapper = new ObjectMapper();
+        return new QuestionRules(Scenario.load(objectMapper, "campus"),
+                Scenario.read(objectMapper, "scenarios/wording.json", Scenario.Wording.class));
     }
 
     private static FaqEntry faq(String id, String source, String question, List<String> keywords) {

@@ -5,43 +5,59 @@ import edu.ncku.faqchatbot.model.RetrievedFaq;
 import edu.ncku.faqchatbot.model.RouteResponse;
 import edu.ncku.faqchatbot.model.RouteResponse.Candidate;
 import edu.ncku.faqchatbot.model.RouteResponse.Decision;
+import edu.ncku.faqchatbot.scenario.Scenario.Topic;
 import org.springframework.stereotype.Service;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Service
 public class DepartmentRouter {
 
     // Offices scoring above this share of the best score are too close to call.
     private static final double ASK_RATIO = 0.65d;
-    private static final String POLICY_REVIEW_SOURCE = "彈性學制辦公室";
 
     private final FaqRepository faqRepository;
     private final BM25Service bm25Service;
     private final FaqRelevanceGate faqRelevanceGate;
+    private final QuestionRules questionRules;
 
     public DepartmentRouter(
             FaqRepository faqRepository,
             BM25Service bm25Service,
-            FaqRelevanceGate faqRelevanceGate
+            FaqRelevanceGate faqRelevanceGate,
+            QuestionRules questionRules
     ) {
         this.faqRepository = faqRepository;
         this.bm25Service = bm25Service;
         this.faqRelevanceGate = faqRelevanceGate;
+        this.questionRules = questionRules;
     }
 
     public RouteResponse route(String message) {
         // Held policy questions must reach the office whose /chat path applies the hold.
-        if (ChatService.requiresPolicyReview(message, POLICY_REVIEW_SOURCE)) {
-            return new RouteResponse(Decision.AUTO, List.of(new Candidate(POLICY_REVIEW_SOURCE, "")));
+        if (questionRules.isHeldForReview(message)) {
+            return new RouteResponse(Decision.AUTO, List.of(new Candidate(QuestionRules.HELD_OFFICE, "")));
+        }
+
+        Optional<Topic> pickedTopic = questionRules.pickedTopic(message);
+        if (pickedTopic.isPresent()) {
+            return new RouteResponse(Decision.AUTO, List.of(new Candidate(pickedTopic.get().office(), "")));
+        }
+        if (questionRules.isOutOfScope(message)) {
+            return new RouteResponse(Decision.NONE, List.of());
+        }
+        // "申請截止日期是什麼時候？" fits every office: ask which topic before choosing one.
+        if (questionRules.lacksTopic(message)) {
+            return RouteResponse.clarify(questionRules.clarifyPrompt(), questionRules.topicLabels());
         }
 
         List<FaqEntry> faqs = faqRepository.findAll();
         // Matches are sorted by score, so the first one seen is each office's best.
         Map<String, RetrievedFaq> bestBySource = new LinkedHashMap<>();
-        for (RetrievedFaq match : bm25Service.search(maskGenericTerms(message), faqs, faqs.size())) {
+        for (RetrievedFaq match : bm25Service.search(questionRules.topicText(message), faqs, faqs.size())) {
             bestBySource.putIfAbsent(match.faq().source(), match);
         }
 
@@ -54,22 +70,12 @@ public class DepartmentRouter {
         }
 
         double cutoff = ranked.getFirst().score() * ASK_RATIO;
+        // If the best match is not the office in charge of the topic, let the student choose.
+        String officeInCharge = questionRules.officeOfOnlyTopic(message).orElse("");
         List<Candidate> candidates = ranked.stream()
-                .filter(match -> match.score() > cutoff)
+                .filter(match -> match.score() > cutoff || match.faq().source().equals(officeInCharge))
                 .map(match -> new Candidate(match.faq().source(), match.faq().question()))
                 .toList();
         return new RouteResponse(candidates.size() == 1 ? Decision.AUTO : Decision.ASK, candidates);
-    }
-
-    // Blanks out generic terms so only the topic words are compared.
-    private static String maskGenericTerms(String text) {
-        StringBuilder masked = new StringBuilder(text);
-        for (int i = 0; i < text.length() - 1; i++) {
-            if (FaqRelevanceGate.GENERIC_BIGRAMS.contains(text.substring(i, i + 2))) {
-                masked.setCharAt(i, ' ');
-                masked.setCharAt(i + 1, ' ');
-            }
-        }
-        return masked.toString();
     }
 }
