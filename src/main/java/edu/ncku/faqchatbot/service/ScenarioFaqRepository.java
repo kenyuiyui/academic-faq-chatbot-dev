@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.stream.Stream;
 
 /** Serves the FAQ files listed by the scenario instead of the built-in list. */
 @Component
@@ -24,6 +25,7 @@ public class ScenarioFaqRepository extends FaqRepository {
         super(objectMapper);
         this.faqs = scenario.faqFiles().stream()
                 .flatMap(file -> Arrays.stream(Scenario.read(objectMapper, file, FaqEntry[].class)))
+                .map(faq -> withSynonyms(faq, scenario.synonyms()))
                 .toList();
         warnAboutGaps(scenario);
     }
@@ -36,6 +38,16 @@ public class ScenarioFaqRepository extends FaqRepository {
     @Override
     public List<FaqEntry> findBySource(String source) {
         return faqs.stream().filter(faq -> source.equals(faq.source())).toList();
+    }
+
+    /** Synonyms only help finding a record, so they go into the keywords and never into the answer. */
+    private static FaqEntry withSynonyms(FaqEntry faq, List<List<String>> synonyms) {
+        String known = faq.question() + String.join(" ", faq.keywords());
+        List<String> keywords = Stream.concat(faq.keywords().stream(), synonyms.stream()
+                        .filter(group -> group.stream().anyMatch(known::contains))
+                        .flatMap(group -> group.stream().filter(word -> !known.contains(word))))
+                .toList();
+        return new FaqEntry(faq.id(), faq.source(), faq.question(), faq.answer(), keywords, faq.links());
     }
 
     /** Data problems should not stop the demo, but the person editing the scenario needs to see them. */

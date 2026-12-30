@@ -2,6 +2,7 @@ package edu.ncku.faqchatbot.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import edu.ncku.faqchatbot.model.FaqEntry;
+import edu.ncku.faqchatbot.model.RetrievedFaq;
 import edu.ncku.faqchatbot.model.RouteResponse;
 import edu.ncku.faqchatbot.model.RouteResponse.Candidate;
 import edu.ncku.faqchatbot.model.RouteResponse.Decision;
@@ -11,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -88,13 +91,49 @@ class DepartmentRouterTest {
         assertThat(router().route("宿舍遺失補發網路密碼是什麼？").decision()).isEqualTo(Decision.NONE);
     }
 
+    @Test
+    void shouldStayInScopeWhenTheRestOfTheQuestionNamesARecord() {
+        // 社團 is out of scope, 書卷獎 is not.
+        assertThat(router().route("社團幹部可以領書卷獎嗎？").decision()).isNotEqualTo(Decision.NONE);
+        assertThat(router().route("社團幹部要怎麼選？").decision()).isEqualTo(Decision.NONE);
+    }
+
+    @Test
+    void shouldKeepAHandPickedOfficeAndAskOnlyForItsOwnTopics() {
+        assertThat(sources(router().route("註冊組：在學證明怎麼申請？"))).containsExactly("註冊組");
+
+        RouteResponse vague = router().route("註冊組：申請截止日期是什麼時候？");
+        assertThat(vague.decision()).isEqualTo(Decision.CLARIFY);
+        assertThat(vague.topics()).contains("轉系").doesNotContain("暑修");
+        // One topic only, so there is nothing to ask.
+        assertThat(router().route("彈性學制辦公室：申請截止日期是什麼時候？").decision()).isEqualTo(Decision.AUTO);
+    }
+
+    @Test
+    void shouldNotChooseAnOfficeByMeaningAlone() {
+        EmbeddingRetrievalService closeToEverything = mock(EmbeddingRetrievalService.class);
+        when(closeToEverything.isAvailable()).thenReturn(true);
+        when(closeToEverything.search(anyString(), any(), anyInt()))
+                .thenReturn(List.of(new RetrievedFaq(FAQS.getFirst(), 1.0d)));
+
+        // Shares only the single character 轉 with a record. The student may choose it; the system must not.
+        RouteResponse response = router(closeToEverything).route("轉角那家麵店好吃嗎？");
+        assertThat(response.decision()).isEqualTo(Decision.ASK);
+        assertThat(response.candidates().getFirst().question()).isEqualTo(FAQS.getFirst().question());
+        assertThat(router().route("轉角那家麵店好吃嗎？").decision()).isEqualTo(Decision.NONE);
+    }
+
     private static DepartmentRouter router() {
+        return router(mock(EmbeddingRetrievalService.class));
+    }
+
+    private static DepartmentRouter router(EmbeddingRetrievalService embedding) {
         FaqRepository repository = mock(FaqRepository.class);
         when(repository.findAll()).thenReturn(FAQS);
         when(repository.findBySource(anyString())).thenAnswer(call ->
                 FAQS.stream().filter(faq -> faq.source().equals(call.getArgument(0))).toList());
-        return new DepartmentRouter(repository, new BM25Service(), new FaqRelevanceGate(),
-                campusRules());
+        return new DepartmentRouter(repository, new BM25Service(),
+                new ScenarioRelevanceGate(campusRules(), embedding), campusRules());
     }
 
     static QuestionRules campusRules() {

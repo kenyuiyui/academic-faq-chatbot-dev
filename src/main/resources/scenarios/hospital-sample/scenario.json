@@ -17,7 +17,6 @@
   },
   "assistantRole": "an assistant helping hospital visitors find the right service counter. Never give medical advice",
   "uncertainReply": "不確定，請洽服務台。身體不舒服請直接找醫護人員。",
-  "queryRewrite": false,
   "clarifyPrompt": "你要辦哪一件事？",
   "topics": [
     { "label": "掛號", "office": "掛號櫃台", "terms": ["掛號"] },

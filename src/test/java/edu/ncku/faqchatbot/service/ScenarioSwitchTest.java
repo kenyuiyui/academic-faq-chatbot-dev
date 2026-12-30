@@ -29,7 +29,8 @@ class ScenarioSwitchTest {
     private final QuestionRules rules = new QuestionRules(hospital,
             Scenario.read(objectMapper, "scenarios/wording.json", Scenario.Wording.class));
     private final FaqRepository repository = new ScenarioFaqRepository(objectMapper, hospital);
-    private final FaqRelevanceGate gate = new ScenarioRelevanceGate(rules);
+    private final EmbeddingRetrievalService noEmbedding = mock(EmbeddingRetrievalService.class);
+    private final ScenarioRelevanceGate gate = new ScenarioRelevanceGate(rules, noEmbedding);
     private final DepartmentRouter router = new DepartmentRouter(repository, new BM25Service(), gate, rules);
     private final OllamaService ollamaService = mock(OllamaService.class);
 
@@ -92,9 +93,7 @@ class ScenarioSwitchTest {
     }
 
     private GuidedChatService chat() {
-        EmbeddingRetrievalService noEmbedding = mock(EmbeddingRetrievalService.class);
-        return new GuidedChatService(repository, new HybridRetrievalService(new BM25Service(), noEmbedding), gate,
-                mock(QueryRewriteService.class), new ScenarioPromptService(hospital), ollamaService, null, "",
-                true, 1, rules, hospital, Clock.systemUTC());
+        return new GuidedChatService(repository, new ScenarioRetrieval(new BM25Service(), noEmbedding, rules), gate,
+                new ScenarioPromptService(hospital, gate), ollamaService, rules, hospital, Clock.systemUTC());
     }
 }

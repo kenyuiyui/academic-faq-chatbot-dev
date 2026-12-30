@@ -30,13 +30,16 @@
     form.closest(".panel").after(panel);
     messageInput.addEventListener("input", () => { panel.hidden = true; });
 
+    let officeDecided = false;
+
     // Capture phase on document: runs before the page's submit handler.
     document.addEventListener("submit", async (event) => {
         if (event.target !== form) {
             return;
         }
         panel.hidden = true;
-        if (!autoRadio.checked || !messageInput.value.trim()) {
+        if (officeDecided || !messageInput.value.trim()) {
+            officeDecided = false;
             return;
         }
         event.preventDefault();
@@ -47,21 +50,27 @@
 
     async function routeAndSubmit() {
         submitButton.disabled = true;
-        showStatus("正在判斷由哪個單位回答。");
+        showStatus(autoRadio.checked ? "正在判斷由哪個單位回答。" : "正在確認問題。");
         try {
-            const route = await requestRoute(messageInput.value.trim());
+            const office = form.querySelector("input[name='source']:checked").value;
+            const question = messageInput.value.trim();
+            const route = await requestRoute(office ? `${office}：${question}` : question);
             submitButton.disabled = false;
-            if (route.decision === "AUTO") {
+            if (route.decision === "CLARIFY") {
+                showTopics(route.prompt, route.topics);   // also for a hand-picked office: the page allows one question only
+            } else if (route.decision === "AUTO") {
                 submitTo(route.candidates[0].source);
             } else if (route.decision === "ASK") {
                 showCandidates(route.candidates);
-            } else if (route.decision === "CLARIFY") {
-                showTopics(route.prompt, route.topics);
             } else {
                 showStatus("找不到相關的資料。可以換個說法再送出，或在上方直接選擇單位。", true);
             }
         } catch {
             submitButton.disabled = false;
+            if (!autoRadio.checked) {
+                submitTo(form.querySelector("input[name='source']:checked").value);
+                return;
+            }
             showStatus("無法自動判斷單位，請在上方直接選擇單位後再送出。", true);
         }
     }
@@ -100,6 +109,7 @@
 
     function submitTo(source) {
         officeRadios.find(radio => radio.value === source).checked = true;
+        officeDecided = true;
         form.requestSubmit();
     }
 
@@ -139,6 +149,7 @@
             button.addEventListener("click", () => {
                 messageInput.value = `${topic}：${messageInput.value.trim()}`;
                 panel.hidden = true;
+                autoRadio.checked = true;   // the topic decides the office
                 routeAndSubmit();
             });
             return button;

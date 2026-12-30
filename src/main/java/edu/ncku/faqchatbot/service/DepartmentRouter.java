@@ -12,31 +12,40 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 @Service
 public class DepartmentRouter {
 
     // Offices scoring above this share of the best score are too close to call.
     private static final double ASK_RATIO = 0.65d;
+    private static final int MAX_SUGGESTIONS = 3;
 
     private final FaqRepository faqRepository;
     private final BM25Service bm25Service;
-    private final FaqRelevanceGate faqRelevanceGate;
+    private final ScenarioRelevanceGate relevanceGate;
     private final QuestionRules questionRules;
 
     public DepartmentRouter(
             FaqRepository faqRepository,
             BM25Service bm25Service,
-            FaqRelevanceGate faqRelevanceGate,
+            ScenarioRelevanceGate relevanceGate,
             QuestionRules questionRules
     ) {
         this.faqRepository = faqRepository;
         this.bm25Service = bm25Service;
-        this.faqRelevanceGate = faqRelevanceGate;
+        this.relevanceGate = relevanceGate;
         this.questionRules = questionRules;
     }
 
     public RouteResponse route(String message) {
+        Optional<String> pickedOffice = questionRules.pickedOffice(message);
+        if (pickedOffice.isPresent()) {
+            String office = pickedOffice.get();
+            return questionRules.needsTopic(message.substring(office.length() + 1), office)
+                    ? RouteResponse.clarify(questionRules.clarifyPrompt(), questionRules.topicLabels(office))
+                    : new RouteResponse(Decision.AUTO, List.of(new Candidate(office, "")));
+        }
         // Held policy questions must reach the office whose /chat path applies the hold.
         if (questionRules.isHeldForReview(message)) {
             return new RouteResponse(Decision.AUTO, List.of(new Candidate(QuestionRules.HELD_OFFICE, "")));
@@ -46,7 +55,8 @@ public class DepartmentRouter {
         if (pickedTopic.isPresent()) {
             return new RouteResponse(Decision.AUTO, List.of(new Candidate(pickedTopic.get().office(), "")));
         }
-        if (questionRules.isOutOfScope(message)) {
+        List<FaqEntry> faqs = faqRepository.findAll();
+        if (questionRules.isOutOfScope(message, faqs)) {
             return new RouteResponse(Decision.NONE, List.of());
         }
         // "申請截止日期是什麼時候？" fits every office: ask which topic before choosing one.
@@ -54,19 +64,19 @@ public class DepartmentRouter {
             return RouteResponse.clarify(questionRules.clarifyPrompt(), questionRules.topicLabels());
         }
 
-        List<FaqEntry> faqs = faqRepository.findAll();
         // Matches are sorted by score, so the first one seen is each office's best.
         Map<String, RetrievedFaq> bestBySource = new LinkedHashMap<>();
-        for (RetrievedFaq match : bm25Service.search(questionRules.topicText(message), faqs, faqs.size())) {
+        List<RetrievedFaq> matches = bm25Service.search(questionRules.topicText(message), faqs, faqs.size());
+        for (RetrievedFaq match : matches) {
             bestBySource.putIfAbsent(match.faq().source(), match);
         }
 
-        // Same gate as /chat: never suggest an office that would refuse the question.
+        // Enough evidence to answer, judged like /chat: never choose an office that would refuse the question.
         List<RetrievedFaq> ranked = bestBySource.values().stream()
-                .filter(match -> faqRelevanceGate.hasEvidence(message, faqRepository.findBySource(match.faq().source())))
+                .filter(match -> relevanceGate.sharesWording(message, faqRepository.findBySource(match.faq().source())))
                 .toList();
         if (ranked.isEmpty()) {
-            return new RouteResponse(Decision.NONE, List.of());
+            return suggest(message, Stream.concat(matches.stream().map(RetrievedFaq::faq), faqs.stream()).distinct().toList());
         }
 
         double cutoff = ranked.getFirst().score() * ASK_RATIO;
@@ -77,5 +87,14 @@ public class DepartmentRouter {
                 .map(match -> new Candidate(match.faq().source(), match.faq().question()))
                 .toList();
         return new RouteResponse(candidates.size() == 1 ? Decision.AUTO : Decision.ASK, candidates);
+    }
+
+    /** No shared wording: offer the closest records to choose from, but never choose for the student. */
+    private RouteResponse suggest(String message, List<FaqEntry> faqs) {
+        Map<String, Candidate> closest = new LinkedHashMap<>();
+        relevanceGate.suggestions(message, faqs)
+                .forEach(faq -> closest.putIfAbsent(faq.source(), new Candidate(faq.source(), faq.question())));
+        return new RouteResponse(closest.isEmpty() ? Decision.NONE : Decision.ASK,
+                closest.values().stream().limit(MAX_SUGGESTIONS).toList());
     }
 }
