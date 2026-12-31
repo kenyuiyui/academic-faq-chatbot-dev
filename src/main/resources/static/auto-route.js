@@ -11,6 +11,7 @@
     if (page) {
         applyScenarioPage();
     }
+    labelAnswers();   // before the old-version check: the two versions may only differ in how the office is picked
     if (new URLSearchParams(location.search).get("ui") === "old") {
         document.getElementById("reset").href = "/?ui=old";
         return;
@@ -164,6 +165,40 @@
         panel.hidden = false;
         panel.scrollIntoView({ block: "nearest" });
         showStatus("這題沒有提到是哪一項業務，請在下方選擇。");
+    }
+
+    // Shows beside "系統回覆" whether the text is official, worded by the model, or not an answer.
+    function labelAnswers() {
+        const render = window.renderResult;   // the page's own function; without it only this label is missing
+        if (typeof render !== "function") {
+            return;
+        }
+        window.renderResult = payload => {
+            render(payload);
+            const origin = answerOrigin(payload);
+            if (origin) {
+                const label = document.createElement("span");
+                label.className = "eyebrow";
+                label.textContent = origin;
+                document.querySelector(".answer-header").append(label);
+            }
+        };
+    }
+
+    // The openings are written by GuidedChatService and ScenarioPromptService: change them there and here together.
+    function answerOrigin({ reply, sources, retrievalMethod }) {
+        if (retrievalMethod === "NeedsTopic") {
+            return "";
+        }
+        if (retrievalMethod === "ManualReview") {
+            return "需人工確認，未作答";
+        }
+        if (!sources?.length || /^(資料中沒有提到|不確定這是不是你要問的)/.test(reply)) {
+            return "資料不足，未作答";
+        }
+        const answer = reply.split("\n\n提醒：")[0];
+        return answer === sources[0].answer || answer.startsWith("以下是最接近的官方資料")
+            ? "官方原文" : "AI 整理，已和官方資料比對";
     }
 
     function showStatus(text, isError = false) {
